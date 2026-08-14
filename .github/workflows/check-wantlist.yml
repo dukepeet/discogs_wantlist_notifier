@@ -19,6 +19,38 @@ jobs:
   check-wantlist:
     runs-on: ubuntu-latest
     steps:
+      # Secrets are write-only, so a malformed value is invisible until something
+      # fails on it. actions/checkout only says "invalid repository '***'", with the
+      # value masked, which says nothing about what is wrong with it. This says.
+      # Neither secret is ever echoed.
+      - name: Validate data repo secrets
+        env:
+          STATE_REPO: ${{ secrets.STATE_REPO }}
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+        run: |
+          fail() {
+            echo "::error::STATE_REPO $1. It must be exactly owner/repo -- no URL, no quotes, no spaces. For example: octocat/my-data"
+            exit 1
+          }
+          if [ -z "$STATE_REPO" ]; then
+            fail "is empty, or the secret does not exist (this workflow reads secrets.STATE_REPO)"
+          fi
+          case "$STATE_REPO" in
+            *[[:space:]]*) fail "contains whitespace, probably a stray space or newline from pasting" ;;
+            *\"*|*\'*)     fail "contains quote characters" ;;
+            *://*)         fail "looks like a URL rather than owner/repo" ;;
+            */*/*)         fail "has more than one slash" ;;
+            */)            fail "ends with a slash, so the repo name is missing" ;;
+            /*)            fail "starts with a slash, so the owner is missing" ;;
+            */*)           : ;;
+            *)             fail "has no slash, so the owner prefix is missing" ;;
+          esac
+          if [ -z "$STATE_REPO_TOKEN" ]; then
+            echo "::error::STATE_REPO_TOKEN is empty or missing. It needs a fine-grained PAT with Contents: read and write on the data repo."
+            exit 1
+          fi
+          echo "Data repo secrets are well-formed. Neither value is printed here."
+
       - name: Checkout code
         uses: actions/checkout@v7
 
