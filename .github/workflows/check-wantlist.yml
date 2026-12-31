@@ -16,6 +16,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # GitHub disables scheduled workflows in a public repo after 60 days without a
+  # commit. Enabling the workflow again on every run restarts that count.
+  keep-active:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/check-wantlist.yml/enable"
+
   check-wantlist:
     runs-on: ubuntu-latest
     steps:

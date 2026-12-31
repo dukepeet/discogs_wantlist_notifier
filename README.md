@@ -39,7 +39,7 @@ that release.
 every tracked master with its known versions, every wantlist item that has
 no master release yet, every version ever discovered by the notifier with
 its discovery date and whether it's currently on your wantlist, and (see
-below) every wantlist item currently listed for sale under your price limit.
+below) every pressing currently listed for sale under your price limit.
 `state.json` remains the machine-readable file the script actually diffs
 against; the readable file is just a mirror for humans and any local edits
 to it are overwritten on the next run. Both files live only in your private
@@ -47,14 +47,19 @@ data repo, never in this (public) code repo.
 
 ### Marketplace price check
 
-Every run also checks each wantlist item's marketplace availability via
-Discogs's `marketplace/stats` endpoint, which reports the lowest currently
-listed price for that specific release — already converted to EUR by
-Discogs itself, regardless of what currency the seller listed it in. If it's
-at or under `MARKETPLACE_PRICE_LIMIT_EUR`, it's flagged. There's deliberately
-no built-in default for this one — it's a personal budget decision, not
-something worth silently guessing at — so the workflow fails with a clear
-error if it isn't set (see step 5 below).
+Every run also checks marketplace availability via Discogs's
+`marketplace/stats` endpoint, which reports the lowest currently listed
+price for one specific release — already converted to EUR by Discogs itself,
+regardless of what currency the seller listed it in. The check covers every
+pressing of each wantlisted album in the format(s) you wantlisted, so **one
+wantlist entry per album and format is enough**. Unofficial releases, test
+pressings and mispresses are skipped unless that exact pressing is on your
+wantlist.
+
+If the price is at or under `MARKETPLACE_PRICE_LIMIT_EUR`, it's flagged.
+There's deliberately no built-in default for this one — it's a personal
+budget decision, not something worth silently guessing at — so the workflow
+fails with a clear error if it isn't set (see step 5 below).
 
 Two things worth knowing about this check:
 
@@ -69,7 +74,7 @@ Two things worth knowing about this check:
   them isn't something this project does either. Set your price limit with
   that missing shipping headroom already in mind, rather than expecting the
   notifier to add anything on top.
-- **You're only emailed when a release newly drops under the limit**, not
+- **You're only emailed when a pressing newly drops under the limit**, not
   every week for a listing you've already seen and decided not to buy. The
   full current snapshot (not just new ones) is always in `state_readable.md`
   if you want to browse everything currently under the limit.
@@ -167,6 +172,10 @@ are under **Settings → Secrets and variables → Actions**, on separate tabs.
   edit the `cron` line in
   [`.github/workflows/check-wantlist.yml`](.github/workflows/check-wantlist.yml)
   to change the schedule).
+- GitHub disables scheduled workflows in public repos after 60 days without a
+  commit. The `keep-active` job prevents that by enabling the workflow again on
+  every run. If the schedule ever does stop, use **Enable workflow** on the same
+  page.
 
 ## Keeping your data private
 

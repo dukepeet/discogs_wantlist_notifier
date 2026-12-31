@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Checks a Discogs wantlist for newly released versions (reissues, repress, etc.)
-of masters the user already wants, and emails a summary of anything new.
+of masters the user already wants, and for copies of any regular pressing listed
+under a price limit, and emails a summary of anything new.
 
 State (previously seen release versions per master) is persisted in state.json
 so only *new* versions trigger a notification.
@@ -26,6 +27,10 @@ STATE_PATH = STATE_DIR / "state.json"
 STATE_READABLE_PATH = STATE_DIR / "state_readable.md"
 REQUEST_DELAY_SECONDS = 1.1  # keep well under Discogs' 60 req/min authenticated limit
 PER_PAGE = 100
+# Pressings with one of these are only priced if they are on the wantlist themselves.
+SKIPPED_DESCRIPTIONS = frozenset(
+    {"unofficial release", "partially unofficial", "test pressing", "mispress"}
+)
 
 
 def env(name: str, required: bool = True, default: str | None = None) -> str | None:
@@ -68,6 +73,15 @@ class Version:
         if not wanted_formats:
             return True
         return bool({f.lower() for f in self.major_formats} & wanted_formats)
+
+    @property
+    def details(self) -> str:
+        parts = [", ".join(sorted(self.major_formats)), self.format, self.country, self.released]
+        return " / ".join(p for p in parts if p)
+
+    @property
+    def looks_regular(self) -> bool:
+        return not SKIPPED_DESCRIPTIONS & {d.strip().lower() for d in self.format.split(",")}
 
 
 class DiscogsClient:
@@ -159,6 +173,12 @@ class DiscogsClient:
             params={"curr_abbr": currency},
         )
 
+    def get_release_descriptions(self, release_id: int) -> set[str]:
+        data = self._get(f"{DISCOGS_API}/releases/{release_id}")
+        return {
+            d.lower() for f in data.get("formats") or [] for d in f.get("descriptions") or []
+        }
+
 
 def load_state() -> dict:
     if STATE_PATH.exists():
@@ -196,10 +216,7 @@ def write_readable_state(
         lines.append(f"Master: https://www.discogs.com/master/{item.master_id}")
         lines.append("")
         for v in sorted(versions, key=lambda v: v.released or ""):
-            details = " / ".join(
-                p for p in [", ".join(sorted(v.major_formats)), v.format, v.country, v.released] if p
-            )
-            lines.append(f"- {v.title} ({details}) -> {v.url}")
+            lines.append(f"- {v.title} ({v.details}) -> {v.url}")
         lines.append("")
 
     lines.append(f"## Items with no master release yet ({len(standalone_items)})")
@@ -247,10 +264,9 @@ def write_readable_state(
     lines.append("")
     if marketplace_flagged:
         for release_id, info in sorted(marketplace_flagged.items(), key=lambda kv: kv[1]["price"]):
-            item = info["item"]
             url = f"https://www.discogs.com/sell/release/{release_id}"
             lines.append(
-                f"- {item.artists} - {item.title}: EUR {info['price']:.2f} "
+                f"- {info['label']}: EUR {info['price']:.2f} "
                 f"({info['num_for_sale']} for sale) -> {url}"
             )
     else:
@@ -378,38 +394,57 @@ def main() -> None:
     price_limit = float(env("MARKETPLACE_PRICE_LIMIT_EUR"))
     previously_flagged = set(state.setdefault("marketplace_flagged_release_ids", []))
     currently_flagged: dict[int, dict] = {}
+    current_release_ids = {item.release_id for item in wantlist}
 
-    print(f"Checking marketplace availability for {len(wantlist)} wantlist item(s) (limit: EUR {price_limit:.2f})...")
-    for item in wantlist:
+    # Any pressing will do, so price every regular one in a wanted format, not only
+    # those on the wantlist.
+    to_price = {item.release_id: f"{item.artists} - {item.title}" for item in wantlist}
+    for item, versions in all_master_entries:
+        for v in versions:
+            if v.release_id in current_release_ids or v.looks_regular:
+                to_price[v.release_id] = f"{item.artists} - {item.title} ({v.details})"
+
+    print(
+        f"Checking marketplace availability for {len(to_price)} pressing(s) of "
+        f"{len(wantlist)} wantlist item(s) (limit: EUR {price_limit:.2f})..."
+    )
+    for release_id, label in to_price.items():
         try:
-            stats = client.get_marketplace_stats(item.release_id)
+            stats = client.get_marketplace_stats(release_id)
+            lowest = stats.get("lowest_price")
+            num_for_sale = stats.get("num_for_sale") or 0
+            if not lowest or num_for_sale == 0:
+                continue
+            price = lowest.get("value")
+            if price is None or price > price_limit:
+                continue
+            # The versions list describes only the first part of a multi-part release,
+            # so a bootleg can look regular there. The release itself has it all.
+            if (
+                release_id not in current_release_ids
+                and SKIPPED_DESCRIPTIONS & client.get_release_descriptions(release_id)
+            ):
+                continue
         except requests.HTTPError as e:
-            print(f"    Could not fetch marketplace stats for one item: {e}", file=sys.stderr)
+            print(f"    Could not check one pressing: {e}", file=sys.stderr)
             continue
-        lowest = stats.get("lowest_price")
-        num_for_sale = stats.get("num_for_sale") or 0
-        if not lowest or num_for_sale == 0:
-            continue
-        price = lowest.get("value")
-        if price is not None and price <= price_limit:
-            currently_flagged[item.release_id] = {
-                "item": item,
-                "price": price,
-                "num_for_sale": num_for_sale,
-            }
+        currently_flagged[release_id] = {
+            "label": label,
+            "price": price,
+            "num_for_sale": num_for_sale,
+        }
 
     new_marketplace_alerts = {
         rid: info for rid, info in currently_flagged.items() if rid not in previously_flagged
     }
     state["marketplace_flagged_release_ids"] = sorted(currently_flagged.keys())
     print(
-        f"{len(currently_flagged)} item(s) currently listed under EUR {price_limit:.2f}, "
+        f"{len(currently_flagged)} pressing(s) currently listed under EUR {price_limit:.2f}, "
         f"{len(new_marketplace_alerts)} new since last run."
     )
 
     state["standalone_release_ids"] = sorted({item.release_id for item in standalone_items})
     save_state(state)
-    current_release_ids = {item.release_id for item in wantlist}
     write_readable_state(
         username,
         all_master_entries,
@@ -427,22 +462,18 @@ def main() -> None:
         for item, versions in new_findings:
             lines.append(f"{item.artists} - {item.title}")
             for v in versions:
-                details = " / ".join(
-                    p for p in [", ".join(sorted(v.major_formats)), v.format, v.country, v.released] if p
-                )
-                lines.append(f"  - {v.title} ({details}) -> {v.url}")
+                lines.append(f"  - {v.title} ({v.details}) -> {v.url}")
             lines.append("")
 
     if new_marketplace_alerts:
         lines.append(f"New marketplace listings under EUR {price_limit:.2f} (listed price, excl. shipping):")
         lines.append("")
         for release_id, info in sorted(
-            new_marketplace_alerts.items(), key=lambda kv: (kv[1]["item"].artists, kv[1]["item"].title)
+            new_marketplace_alerts.items(), key=lambda kv: (kv[1]["label"], kv[1]["price"])
         ):
-            item = info["item"]
             url = f"https://www.discogs.com/sell/release/{release_id}"
             lines.append(
-                f"  - {item.artists} - {item.title}: from EUR {info['price']:.2f} "
+                f"  - {info['label']}: from EUR {info['price']:.2f} "
                 f"({info['num_for_sale']} for sale) -> {url}"
             )
         lines.append("")
