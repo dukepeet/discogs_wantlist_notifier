@@ -190,8 +190,26 @@ def save_state(state: dict) -> None:
     STATE_PATH.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
 
 
+def list_wanted_albums(wantlist: list[WantlistItem]) -> list[str]:
+    """One line per album, however many of its pressings are on the wantlist."""
+    albums: dict[str, tuple[WantlistItem, set[str]]] = {}
+    for item in wantlist:
+        page = f"master/{item.master_id}" if item.master_id else f"release/{item.release_id}"
+        # "All Media" is how Discogs describes a set as a whole, not a format.
+        albums.setdefault(page, (item, set()))[1].update(item.formats - {"All Media"})
+    return [
+        f"- [{item.artists} - {item.title}](https://www.discogs.com/{page}) "
+        f"({', '.join(sorted(formats))})"
+        for page, (item, formats) in sorted(
+            albums.items(),
+            key=lambda kv: (kv[1][0].artists.casefold(), kv[1][0].title.casefold()),
+        )
+    ]
+
+
 def write_readable_state(
     username: str,
+    wantlist: list[WantlistItem],
     master_entries: list[tuple[WantlistItem, list[Version]]],
     standalone_items: list[WantlistItem],
     discovered_versions: dict,
@@ -200,12 +218,17 @@ def write_readable_state(
     price_limit: float,
 ) -> None:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    wanted_albums = list_wanted_albums(wantlist)
     lines = [
         "# Discogs wantlist notifier - current record",
         "",
         f"Wantlist: https://www.discogs.com/wantlist?user={username}",
         "",
         f"Generated {now}. Regenerated on every run; edits here are not preserved.",
+        "",
+        f"## Wanted albums ({len(wanted_albums)})",
+        "",
+        *wanted_albums,
         "",
         f"## Tracked masters ({len(master_entries)})",
         "",
@@ -447,6 +470,7 @@ def main() -> None:
     save_state(state)
     write_readable_state(
         username,
+        wantlist,
         all_master_entries,
         standalone_items,
         state.get("discovered_versions", {}),

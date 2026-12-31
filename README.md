@@ -35,11 +35,13 @@ grouped with it — that's reported as a new finding with the full list of
 versions, since it's the first time any alternate version has existed for
 that release.
 
-`state_readable.md` is regenerated on every run and lists, in plain text,
-every tracked master with its known versions, every wantlist item that has
-no master release yet, every version ever discovered by the notifier with
-its discovery date and whether it's currently on your wantlist, and (see
-below) every pressing currently listed for sale under your price limit.
+`state_readable.md` is regenerated on every run. It starts with a short list
+of the albums you want, one line each however many pressings of an album are
+on your wantlist. Below that it lists, in plain text, every tracked master
+with its known versions, every wantlist item that has no master release yet,
+every version ever discovered by the notifier with its discovery date and
+whether it's currently on your wantlist, and (see below) every pressing
+currently listed for sale under your price limit.
 `state.json` remains the machine-readable file the script actually diffs
 against; the readable file is just a mirror for humans and any local edits
 to it are overwritten on the next run. Both files live only in your private
@@ -52,9 +54,10 @@ Every run also checks marketplace availability via Discogs's
 price for one specific release — already converted to EUR by Discogs itself,
 regardless of what currency the seller listed it in. The check covers every
 pressing of each wantlisted album in the format(s) you wantlisted, so **one
-wantlist entry per album and format is enough**. Unofficial releases, test
-pressings and mispresses are skipped unless that exact pressing is on your
-wantlist.
+wantlist entry per album and format is enough**. (Discogs's own "Items I
+Want" page is different: it only shows the exact pressings on your wantlist.)
+Unofficial releases, test pressings and mispresses are skipped unless that
+exact pressing is on your wantlist.
 
 If the price is at or under `MARKETPLACE_PRICE_LIMIT_EUR`, it's flagged.
 There's deliberately no built-in default for this one — it's a personal
