@@ -82,16 +82,22 @@ class DiscogsClient:
 
     def _get(self, url: str, params: dict | None = None) -> dict:
         for attempt in range(5):
-            resp = self.session.get(url, params=params)
+            # Errors must not name the URL: it holds the release or master id, and
+            # this repo's Actions logs are public.
+            try:
+                resp = self.session.get(url, params=params)
+            except requests.RequestException as e:
+                raise RuntimeError(f"Request to Discogs failed ({type(e).__name__})") from None
             if resp.status_code == 429:
                 wait = int(resp.headers.get("Retry-After", "10"))
                 print(f"Rate limited, waiting {wait}s...", file=sys.stderr)
                 time.sleep(wait)
                 continue
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                raise requests.HTTPError(f"Discogs answered HTTP {resp.status_code}", response=resp)
             time.sleep(REQUEST_DELAY_SECONDS)
             return resp.json()
-        raise RuntimeError(f"Failed to fetch {url} after retries")
+        raise RuntimeError("Discogs kept rate-limiting; gave up after retries")
 
     def get_wantlist(self, username: str) -> list[WantlistItem]:
         items: list[WantlistItem] = []
@@ -333,7 +339,7 @@ def main() -> None:
     all_master_entries: list[tuple[WantlistItem, list[Version]]] = []
 
     for i, (master_id, item) in enumerate(masters_to_check.items(), start=1):
-        print(f"[{i}/{len(masters_to_check)}] Checking master {master_id} ({item.artists} - {item.title})...")
+        print(f"[{i}/{len(masters_to_check)}] Checking master...")
         wanted_formats = frozenset(masters_wanted_formats.get(master_id, set()))
         all_versions = client.get_master_versions(master_id)
         versions = [v for v in all_versions if v.matches_formats(wanted_formats)]
@@ -378,7 +384,7 @@ def main() -> None:
         try:
             stats = client.get_marketplace_stats(item.release_id)
         except requests.HTTPError as e:
-            print(f"    Could not fetch marketplace stats for release {item.release_id}: {e}", file=sys.stderr)
+            print(f"    Could not fetch marketplace stats for one item: {e}", file=sys.stderr)
             continue
         lowest = stats.get("lowest_price")
         num_for_sale = stats.get("num_for_sale") or 0
@@ -446,7 +452,11 @@ def main() -> None:
         return
 
     body = "\n".join(lines)
-    print(body)
+    # Counts only: this repo's Actions logs are public. The details go in the email.
+    print(
+        f"Emailing {sum(len(v) for _, v in new_findings)} new version(s) and "
+        f"{len(new_marketplace_alerts)} marketplace alert(s)."
+    )
 
     subject_parts = []
     if new_findings:
